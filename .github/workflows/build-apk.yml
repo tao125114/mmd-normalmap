@@ -3,7 +3,7 @@ on: [push, workflow_dispatch]
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
@@ -20,10 +20,30 @@ jobs:
         run: |
           pip install --upgrade buildozer cython
 
-      - name: Force Clean and Build APK
+      - name: Fix SDK path and Licenses
         run: |
-          rm -rf ~/.buildozer
+          SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
+          mkdir -p "$SDK_ROOT/cmdline-tools/latest/bin"
+          mkdir -p "$SDK_ROOT/tools/bin"
+          
+          cd "$SDK_ROOT/cmdline-tools/latest"
+          if [ ! -f "bin/sdkmanager" ]; then
+            wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O tools.zip
+            unzip -q tools.zip
+            mv cmdline-tools/* .
+            rm tools.zip
+          fi
+          
+          ln -sf "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "$SDK_ROOT/tools/bin/sdkmanager"
+          ln -sf "$SDK_ROOT/cmdline-tools/latest/bin/avdmanager" "$SDK_ROOT/tools/bin/avdmanager"
+          
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+
+      - name: Build APK
+        run: |
           export APP_ANDROID_ACCEPT_SDK_LICENSE=1
+          export ANDROID_HOME="$HOME/.buildozer/android/platform/android-sdk"
+          export ANDROID_SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
           buildozer android debug
 
       - name: Upload APK
