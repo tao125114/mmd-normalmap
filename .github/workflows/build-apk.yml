@@ -20,36 +20,13 @@ jobs:
         run: |
           pip install --upgrade buildozer "Cython<3.0" "setuptools<71.0.0"
 
-      - name: Pre-install Android SDK Tools & Build-Tools
-        run: |
-          export ANDROID_HOME="$HOME/.buildozer/android/platform/android-sdk"
-          mkdir -p "$ANDROID_HOME/cmdline-tools"
-          cd "$ANDROID_HOME/cmdline-tools"
-          
-          # 下载命令行工具，此时解压出来的文件夹名就叫 cmdline-tools
-          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O tools.zip
-          unzip -q tools.zip
-          
-          # 将它重命名为 latest，放到正确的位置
-          mv cmdline-tools latest
-          rm tools.zip
-          
-          # 提前写入许可证，确保不卡在 (y/N) 提示
-          mkdir -p "$ANDROID_HOME/licenses"
-          echo -e "\n8933bad161af4b6a5b573652ffc7aaf3aee85a47" > "$ANDROID_HOME/licenses/android-sdk-license"
-          echo -e "\n84831b9409646a918e30573bab4c9c91346d8abd" > "$ANDROID_HOME/licenses/android-sdk-preview-license"
-          
-          # 使用 --sdk_root 强制将 build-tools 30.0.3 安装到 Buildozer 期望的路径
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "platforms;android-30" "build-tools;30.0.3"
-
       - name: Build APK
         run: |
           export APP_ANDROID_ACCEPT_SDK_LICENSE=1
-          export ANDROID_HOME="$HOME/.buildozer/android/platform/android-sdk"
-          export ANDROID_SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
-          # 强制让 Buildozer 使用 30.0.3 版本的构建工具，绝不去碰有问题的 37.0.0
-          export ANDROID_BUILD_TOOLS="30.0.3"
+          
+          # 关键修复：强制指定 Java 17 的路径，解决 sdkmanager 版本不兼容的报错
+          export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+          export PATH=$JAVA_HOME/bin:$PATH
           
           buildozer android debug
 
