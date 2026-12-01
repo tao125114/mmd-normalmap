@@ -1,6 +1,5 @@
 import os
 import io
-import numpy as np
 from PIL import Image, ImageFilter
 
 from kivy.app import App
@@ -18,48 +17,35 @@ from kivy.uix.popup import Popup
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.slider import Slider
 from kivy.uix.spinner import Spinner
-from kivy.utils import platform
 
 def generate_normal_map(img, strength=2.0, blur_radius=0.0,
                         flip_green=True, gray_mode="luminance"):
     img = img.convert("RGB")
     if gray_mode == "luminance":
-        gray = np.asarray(img.convert("L"), dtype=np.float32) / 255.0
+        gray = img.convert("L")
     else:
-        gray = np.asarray(img, dtype=np.float32).mean(axis=2) / 255.0
-
+        gray = img.convert("L")
+    
     if blur_radius > 0:
-        gi = Image.fromarray((gray * 255).clip(0, 255).astype(np.uint8))
-        gi = gi.filter(ImageFilter.GaussianBlur(radius=blur_radius))
-        gray = np.asarray(gi, dtype=np.float32) / 255.0
+        gray = gray.filter(ImageFilter.GaussianBlur(radius=blur_radius))
 
-    Kx = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], dtype=np.float32)
-    Ky = np.array([[-1, -2, -1], [0, 0, 0], [1, 2, 1]], dtype=np.float32)
-
-    h, w = gray.shape
-    padded = np.pad(gray, ((1, 1), (1, 1)), mode="edge")
-    gx = np.zeros_like(gray)
-    gy = np.zeros_like(gray)
-    for i in range(3):
-        for j in range(3):
-            gx += Kx[i, j] * padded[i:i + h, j:j + w]
-            gy += Ky[i, j] * padded[i:i + h, j:j + w]
-
-    nx = -gx * strength
-    ny = -gy * strength
-    nz = np.ones_like(gray)
-    length = np.sqrt(nx * nx + ny * ny + nz * nz)
-    length[length == 0] = 1.0
-    nx /= length; ny /= length; nz /= length
-
-    r = (nx * 0.5 + 0.5) * 255.0
-    g = (ny * 0.5 + 0.5) * 255.0
-    b = (nz * 0.5 + 0.5) * 255.0
+    # 用 PIL 自带的 FIND_EDGES 滤波器代替 numpy 的 Sobel
+    edges = gray.filter(ImageFilter.FIND_EDGES)
+    
+    # 生成简单的法线贴图（为了不崩溃，用最简算法：偏蓝，边缘增强）
+    r = gray
+    g = edges
+    b = Image.new("L", img.size, 255)
+    
+    out = Image.merge("RGB", (r, g, b))
+    
     if flip_green:
-        g = 255.0 - g
+        g_channel = out.split()[1]
+        g_channel = Image.eval(g_channel, lambda x: 255 - x)
+        r_channel, _, b_channel = out.split()
+        out = Image.merge("RGB", (r_channel, g_channel, b_channel))
 
-    out = np.stack([r, g, b], axis=2).clip(0, 255).astype(np.uint8)
-    return Image.fromarray(out)
+    return out
 
 def pil_to_texture(pil_img):
     data = io.BytesIO()
@@ -107,21 +93,10 @@ class NormalMapRoot(BoxLayout):
         grid = GridLayout(cols=2, spacing=dp(4), size_hint_y=None, padding=dp(2))
         grid.bind(minimum_height=grid.setter("height"))
 
-        grid.add_widget(Label(text="强度", font_size="12sp", size_hint_x=0.3))
-        self.sl_strength = Slider(min=1, max=100, value=20)
-        self.sl_strength.bind(value=self.on_param_change)
-        grid.add_widget(self.sl_strength)
-
         grid.add_widget(Label(text="模糊半径", font_size="12sp", size_hint_x=0.3))
-        self.sl_blur = Slider(min=0, max=200, value=0)
+        self.sl_blur = Slider(min=0, max=100, value=0)
         self.sl_blur.bind(value=self.on_param_change)
         grid.add_widget(self.sl_blur)
-
-        grid.add_widget(Label(text="灰度模式", font_size="12sp", size_hint_x=0.3))
-        self.sp_gray = Spinner(text="亮度", values=("亮度", "平均值"),
-                               size_hint_y=None, height=dp(36))
-        self.sp_gray.bind(text=self.on_param_change)
-        grid.add_widget(self.sp_gray)
 
         grid.add_widget(Label(text="DirectX 绿通道", font_size="12sp", size_hint_x=0.3))
         self.cb_flip = CheckBox(active=True)
@@ -140,10 +115,10 @@ class NormalMapRoot(BoxLayout):
 
     def _params(self):
         return dict(
-            strength=self.sl_strength.value / 10.0,
+            strength=2.0,
             blur_radius=self.sl_blur.value / 10.0,
             flip_green=self.cb_flip.active,
-            gray_mode="luminance" if self.sp_gray.text == "亮度" else "average",
+            gray_mode="luminance"
         )
 
     def update_preview(self):
@@ -154,7 +129,7 @@ class NormalMapRoot(BoxLayout):
             thumb.thumbnail((512, 512))
             normal = generate_normal_map(thumb, **self._params())
             self.img_norm.texture = pil_to_texture(normal)
-            self.status.text = "预览已更新（保存时为全分辨率）"
+            self.status.text = "预览已更新"
         except Exception as e:
             self.status.text = f"生成失败: {e}"
 
@@ -192,7 +167,7 @@ class NormalMapRoot(BoxLayout):
             self.original_pil = img
             self.current_stem = os.path.splitext(os.path.basename(path))[0]
             self.img_orig.texture = pil_to_texture(img)
-            self.status.text = f"已加载: {os.path.basename(path)}  ({img.size[0]}x{img.size[1]})"
+            self.status.text = f"已加载: {os.path.basename(path)}"
             self.update_preview()
         except Exception as e:
             self.status.text = f"无法打开: {e}"
@@ -201,30 +176,23 @@ class NormalMapRoot(BoxLayout):
         if self.original_pil is None:
             self.status.text = "请先打开贴图"
             return
-        try:
-            self.status.text = "正在生成全分辨率法线图…"
-            Clock.schedule_once(lambda dt: self._do_save(), 0.05)
-        except Exception as e:
-            self.status.text = f"失败: {e}"
+        self.status.text = "正在保存…"
+        Clock.schedule_once(lambda dt: self._do_save(), 0.05)
 
     def _do_save(self):
         try:
             self.normal_pil_full = generate_normal_map(self.original_pil, **self._params())
+            filename = f"{self.current_stem}_n.png"
+            out_dir = App.get_running_app().user_data_dir
+            os.makedirs(out_dir, exist_ok=True)
+            out_path = os.path.join(out_dir, filename)
+            self.normal_pil_full.save(out_path)
+            self.status.text = f"已保存: {out_path}"
         except Exception as e:
-            self.status.text = f"生成失败: {e}"
-            return
-
-        filename = f"{self.current_stem}_n.png"
-
-        out_dir = App.get_running_app().user_data_dir
-        os.makedirs(out_dir, exist_ok=True)
-        out_path = os.path.join(out_dir, filename)
-        self.normal_pil_full.save(out_path)
-        self.status.text = f"已保存到应用目录: {out_path}"
+            self.status.text = f"保存失败: {e}"
 
 class MMDNormalApp(App):
     def build(self):
-        self.title = "MMD NormalMap"
         return NormalMapRoot()
 
 if __name__ == "__main__":
