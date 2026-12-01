@@ -20,18 +20,30 @@ jobs:
         run: |
           pip install --upgrade buildozer cython
 
-      - name: Pre-accept Android SDK Licenses
+      - name: Setup Android cmdline-tools & Symlinks
         run: |
-          mkdir -p $HOME/.buildozer/android/platform/android-sdk/cmdline-tools
-          cd $HOME/.buildozer/android/platform/android-sdk/cmdline-tools
-          wget -q https://dl.google.com/android/repository/commandlinetools-linux-9477386_latest.zip -O cmdline-tools.zip
-          unzip -q cmdline-tools.zip
-          mv cmdline-tools latest
-          yes | latest/bin/sdkmanager --licenses || true
+          SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
+          mkdir -p "$SDK_ROOT"
+          cd "$SDK_ROOT"
+          if [ ! -d "cmdline-tools/latest" ]; then
+            wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O cmdline-tools.zip
+            unzip -q cmdline-tools.zip
+            mkdir -p cmdline-tools
+            mv cmdline-tools latest
+            rm cmdline-tools.zip
+          fi
+          # 兼容 Buildozer 旧路径逻辑，建立软链接
+          mkdir -p tools/bin
+          ln -sf "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "$SDK_ROOT/tools/bin/sdkmanager"
+          ln -sf "$SDK_ROOT/cmdline-tools/latest/bin/avdmanager" "$SDK_ROOT/tools/bin/avdmanager"
+          # 预先接受 SDK 许可证
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses || true
 
       - name: Build APK
         run: |
           export APP_ANDROID_ACCEPT_SDK_LICENSE=1
+          export ANDROID_HOME="$HOME/.buildozer/android/platform/android-sdk"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           buildozer android debug
 
       - name: Upload APK
