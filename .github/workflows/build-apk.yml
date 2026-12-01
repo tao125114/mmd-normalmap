@@ -9,7 +9,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.9'
 
       - name: Install system dependencies
         run: |
@@ -20,12 +20,36 @@ jobs:
         run: |
           pip install --upgrade buildozer "Cython<3.0" "setuptools<71.0.0"
 
+      - name: Pre-install Android SDK Tools
+        run: |
+          # 手动下载并安装指定版本的构建工具，绕过 Buildozer 的自动拉取报错
+          export ANDROID_HOME="$HOME/.buildozer/android/platform/android-sdk"
+          mkdir -p "$ANDROID_HOME"
+          cd "$ANDROID_HOME"
+          
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-9477386_latest.zip -O tools.zip
+          unzip -q tools.zip
+          mkdir -p cmdline-tools
+          mv cmdline-tools latest
+          rm tools.zip
+          
+          # 提前写入许可证，强行同意
+          mkdir -p licenses
+          echo -e "\n8933bad161af4b6a5b573652ffc7aaf3aee85a47" > licenses/android-sdk-license
+          echo -e "\n84831b9409646a918e30573bab4c9c91346d8abd" > licenses/android-sdk-preview-license
+          
+          # 手动安装 build-tools 30.0.3（稳定版），不给它装 37.0.0 的机会
+          yes | cmdline-tools/latest/bin/sdkmanager --licenses || true
+          cmdline-tools/latest/bin/sdkmanager "platforms;android-30" "build-tools;30.0.3"
+
       - name: Build APK
         run: |
-          # 清空缓存，避免上次编译失败的残留干扰
-          rm -rf ~/.buildozer
           export APP_ANDROID_ACCEPT_SDK_LICENSE=1
-          buildozer -v android debug
+          export ANDROID_HOME="$HOME/.buildozer/android/platform/android-sdk"
+          export ANDROID_SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
+          # 强行指定 build-tools 的版本，防止 Buildozer 去找 37.0.0
+          export ANDROID_BUILD_TOOLS="30.0.3"
+          buildozer android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
