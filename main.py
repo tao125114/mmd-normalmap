@@ -74,7 +74,6 @@ class NormalMapRoot(BoxLayout):
         self.normal_pil_full = None
         self.current_stem = "normal"
         self._preview_event = None
-        self._chooser = None
         self._build_ui()
 
     def _build_ui(self):
@@ -160,24 +159,7 @@ class NormalMapRoot(BoxLayout):
             self.status.text = f"生成失败: {e}"
 
     def open_image(self, *args):
-        if platform == "android":
-            try:
-                from androidstorage4kivy import Chooser
-                self._chooser = Chooser(self._on_chooser_result)
-                self._chooser.choose_content("image/*")
-                return
-            except Exception as e:
-                self.status.text = f"系统选择器不可用，改用内置浏览: {e}"
         self._pick_file_desktop()
-
-    def _on_chooser_result(self, shared_list):
-        if not shared_list:
-            return
-        try:
-            path = shared_list[0].copy_to_private()
-            self.load_image(path)
-        except Exception as e:
-            self.status.text = f"读取失败: {e}"
 
     def _pick_file_desktop(self):
         content = BoxLayout(orientation="vertical")
@@ -234,43 +216,11 @@ class NormalMapRoot(BoxLayout):
 
         filename = f"{self.current_stem}_n.png"
 
-        if platform == "android":
-            out_dir = App.get_running_app().user_data_dir
-            os.makedirs(out_dir, exist_ok=True)
-            out_path = os.path.join(out_dir, filename)
-            self.normal_pil_full.save(out_path)
-            try:
-                from androidstorage4kivy import ShareSheet
-                ShareSheet().share_file(out_path)
-                self.status.text = f"已生成 {filename}，请用系统分享保存"
-            except Exception as e:
-                self.status.text = f"已保存到应用目录: {out_path} ({e})"
-        else:
-            self._save_desktop(filename)
-
-    def _save_desktop(self, filename):
-        content = BoxLayout(orientation="vertical")
-        fc = FileChooserListView(path=os.path.expanduser("~"), dirselect=True)
-        content.add_widget(fc)
-        row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(6))
-        ok = Button(text="保存到此处")
-        cancel = Button(text="取消")
-        row.add_widget(ok)
-        row.add_widget(cancel)
-        content.add_widget(row)
-        popup = Popup(title=f"保存为 {filename}", content=content, size_hint=(0.95, 0.95))
-
-        def _ok(*_):
-            if not fc.selection:
-                return
-            out = os.path.join(fc.selection[0], filename)
-            self.normal_pil_full.save(out)
-            self.status.text = f"已保存: {out}"
-            popup.dismiss()
-
-        ok.bind(on_release=_ok)
-        cancel.bind(on_release=lambda *_: popup.dismiss())
-        popup.open()
+        out_dir = App.get_running_app().user_data_dir
+        os.makedirs(out_dir, exist_ok=True)
+        out_path = os.path.join(out_dir, filename)
+        self.normal_pil_full.save(out_path)
+        self.status.text = f"已保存到应用目录: {out_path}"
 
 class MMDNormalApp(App):
     def build(self):
