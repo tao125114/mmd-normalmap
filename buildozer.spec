@@ -5,7 +5,7 @@ package.domain = org.mmdnorm
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas
 version = 1.0
-requirements = python3,kivy==2.3.0,pillow,numpy,pyjnius,androidstorage4kivy
+requirements = python3,kivy==2.3.0,pillow,numpy,pyjnius==1.4.2,androidstorage4kivy
 orientation = portrait
 fullscreen = 0
 
