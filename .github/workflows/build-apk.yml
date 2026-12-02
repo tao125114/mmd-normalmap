@@ -28,7 +28,7 @@ jobs:
           test -f main.py        || { echo "::error::仓库根目录缺少 main.py"; exit 1; }
           test -f buildozer.spec || { echo "::error::仓库根目录缺少 buildozer.spec"; exit 1; }
           echo "✅ main.py / buildozer.spec 都在"
-          echo "=== 检查 spec 里有没有 p4a.* 之类的强制覆盖 ==="
+          echo "=== spec 里和 p4a / requirements 相关的行 ==="
           grep -nE '^[[:space:]]*(p4a\.|requirements)[[:space:]]*=' buildozer.spec || echo "（无 p4a.* 行，正常）"
 
       # ------------------------------------------------------------------
@@ -56,8 +56,7 @@ jobs:
           sudo apt-get clean
 
       # ------------------------------------------------------------------
-      # 3) 缓存 —— 关键：key 从 v4 升到 v5
-      #    旧缓存里残留了「最新 p4a」，是它把 Python 3.14 带进来的
+      # 3) 缓存（key 已升到 v5，本次会全新建缓存，彻底甩掉旧 p4a 残留）
       # ------------------------------------------------------------------
       - name: Cache Buildozer global dir and pip
         uses: actions/cache@v4
@@ -70,20 +69,15 @@ jobs:
             buildozer-v5-${{ runner.os }}-
 
       # ------------------------------------------------------------------
-      # 4) 安装工具链 + 硬断言
+      # 4) 安装工具链 + 用 pip 元数据做版本断言（不再用 __version__ 字符串）
       # ------------------------------------------------------------------
       - name: Install Buildozer (pinned toolchain)
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip setuptools wheel
 
-          # buildozer 钉 1.5.0
           python -m pip install "buildozer==1.5.0"
-
-          # p4a 钉 2024.1.21（该版本 Android 端 Python = 3.11）
           python -m pip install "python-for-android==2024.1.21"
-
-          # cython 必装：buildozer 会硬性检查 `cython` 命令
           python -m pip install "cython==0.29.36"
 
           echo ""
@@ -91,24 +85,33 @@ jobs:
           python -m pip show buildozer python-for-android cython | grep -E "^(Name|Version)"
 
           echo ""
-          echo "=== site-packages 里的 p4a 位置 ==="
-          python -c "import pythonforandroid, os; print(os.path.dirname(pythonforandroid.__file__))"
+          echo "=== 断言：p4a 必须是 2024.x（用 pip 元数据，避开 __version__ 的补零问题）==="
+          P4A_VER=$(python -c "import importlib.metadata as m; print(m.version('python-for-android'))")
+          echo "p4a 元数据版本: $P4A_VER"
+          case "$P4A_VER" in
+            2024.*) echo "✅ p4a 版本在预期范围内" ;;
+            *)      echo "::error::p4a 版本是 $P4A_VER，不在 2024.x，提前停止"; exit 1 ;;
+          esac
 
           echo ""
-          echo "=== 断言：p4a 必须 >=2024.1 且 <2025 ==="
-          python -c "import pythonforandroid as p; v=getattr(p,'__version__','unknown'); print('python-for-android:',v); assert str(v).startswith('2024.1'), '❌ p4a 版本不对（'+str(v)+'）——它会带 Python 3.14 下来，Kivy 2.3.0 必炸，提前停止'; print('✅ p4a OK')"
+          echo "=== 决定性证据：p4a 的 python3 recipe 声明的 Python 版本 ==="
+          P4A_DIR=$(python -c "import pythonforandroid,os;print(os.path.dirname(pythonforandroid.__file__))")
+          echo "p4a 目录: $P4A_DIR"
+          grep -nE "^\s*version\s*=" "$P4A_DIR/recipes/python3/__init__.py" | head -5 \
+            || echo "⚠️ 没找到 python3 recipe 文件"
 
       # ------------------------------------------------------------------
-      # 5) 清掉可能残留的旧 p4a 源码 / 旧构建目录
+      # 5) 清理残留（上次因断言失败被跳过，这次会真正执行）
+      #    注意：只删 build-* 和 python-for-android*，保留自己的 SDK/NDK 下载
       # ------------------------------------------------------------------
       - name: Purge stale p4a leftovers
         run: |
-          echo "清理前："
+          echo "=== 清理前 ==="
           ls -d ~/.buildozer/android/platform/* 2>/dev/null || echo "（~/.buildozer 为空）"
-          rm -rf ~/.buildozer/android/platform/python-for-android*   || true
-          rm -rf ~/.buildozer/android/platform/build-*              || true
-          rm -rf .buildozer                                          || true
-          echo "清理后："
+          rm -rf ~/.buildozer/android/platform/python-for-android* || true
+          rm -rf ~/.buildozer/android/platform/build-*            || true
+          rm -rf .buildozer                                        || true
+          echo "=== 清理后 ==="
           ls -d ~/.buildozer/android/platform/* 2>/dev/null || echo "（已清空）"
 
       # ------------------------------------------------------------------
@@ -123,7 +126,7 @@ jobs:
           echo "=== python ==="    && python --version
           echo "=== buildozer ===" && buildozer --version
           echo "=== p4a ==="
-          python -c "import pythonforandroid as p, os; print('version:', getattr(p,'__version__','unknown')); print('path:', os.path.dirname(p.__file__))"
+          python -c "import importlib.metadata as m, pythonforandroid as p, os; print('version:', m.version('python-for-android')); print('path:', os.path.dirname(p.__file__))"
 
       # ------------------------------------------------------------------
       # 7) 构建
@@ -144,10 +147,8 @@ jobs:
           ls -la bin/ 2>/dev/null || echo "bin/ 不存在"
           echo "=== 全仓库搜索 .apk ==="
           find . -name "*.apk" -not -path "./.git/*" 2>/dev/null || echo "没有任何 apk"
-          echo "=== 实际使用的 Android Python 版本 ==="
+          echo "=== 实际编译使用的 Android Python 版本 ==="
           grep -oE "include/python3\.[0-9]+" buildozer.log 2>/dev/null | sort -u || echo "未找到"
-          echo "=== 日志里的 p4a 版本行 ==="
-          grep -inE "python-for-android|p4a" buildozer.log 2>/dev/null | head -10 || echo "未找到"
           echo "=== buildozer.log 尾部 60 行 ==="
           tail -n 60 buildozer.log 2>/dev/null || echo "buildozer.log 未生成"
 
@@ -170,9 +171,9 @@ jobs:
             grep -oE "include/python3\.[0-9]+" buildozer.log 2>/dev/null | sort -u || echo "未找到（可能在编译前就失败了）"
             echo '```'
             echo ""
-            echo "### 📦 p4a 版本"
+            echo "### 📦 p4a 版本（pip 元数据）"
             echo '```'
-            python -c "import pythonforandroid as p; print(getattr(p,'__version__','unknown'))" 2>/dev/null || echo "未知"
+            python -c "import importlib.metadata as m; print(m.version('python-for-android'))" 2>/dev/null || echo "未知"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
