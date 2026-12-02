@@ -1,25 +1,23 @@
-[app]
-title = MMD NormalMap
-package.name = mmdnorm
-package.domain = org.mmdnorm
-source.dir = .
-source.include_exts = py,png,jpg,kv,atlas
-version = 1.0
+name: Build Kivy APK
+on: [push, workflow_dispatch]
 
-requirements = python3,kivy==2.2.1,pillow
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # 关键：使用 Kivy 官方提供的固定版本镜像（2023年9月版，极其稳定）
+    container:
+      image: kivy/buildozer:2023.09.01
+    steps:
+      - uses: actions/checkout@v4
 
-orientation = portrait
-fullscreen = 0
+      - name: Build with Buildozer
+        run: |
+          # 在镜像内部直接同意协议并打包
+          yes | sdkmanager --licenses || true
+          buildozer android debug
 
-android.accept_sdk_license = True
-android.permissions = READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE
-android.api = 30
-android.minapi = 21
-android.ndk = 25b
-android.ndk_api = 21
-android.archs = arm64-v8a
-android.allow_backup = True
-
-[buildozer]
-log_level = 2
-warn_on_root = 1
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: kivy-apk
+          path: bin/*.apk
