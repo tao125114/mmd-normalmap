@@ -20,28 +20,32 @@ jobs:
         run: |
           pip install --upgrade buildozer "Cython<3.0" "setuptools<71.0.0"
 
-      - name: Force Setup Android SDK & Build-tools
+      - name: Force Setup Android SDK & Tools
         run: |
           export ANDROID_HOME="$HOME/.buildozer/android/platform/android-sdk"
           mkdir -p "$ANDROID_HOME/cmdline-tools"
           cd "$ANDROID_HOME/cmdline-tools"
           
-          # 下载命令行工具
+          # 下载并解压最新的命令行工具
           wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O tools.zip
           unzip -q tools.zip
           mv cmdline-tools latest
           rm tools.zip
           
-          # 预先写入许可协议，断绝它的念想
+          # 写入许可证
           mkdir -p "$ANDROID_HOME/licenses"
           echo -e "\n8933bad161af4b6a5b573652ffc7aaf3aee85a47" > "$ANDROID_HOME/licenses/android-sdk-license"
-          echo -e "\n84831b9409646a918e30573bab4c9c91346d8abd" > "$ANDROID_HOME/licenses/android-sdk-preview-license"
           
-          # 强行安装 android-30 和 build-tools 30.0.3
+          # 提前接受协议并安装必需的包
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses > /dev/null 2>&1 || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "platforms;android-30" "build-tools;30.0.3" > /dev/null 2>&1 || true
           
-          # 【绝对杀招】它死活要找 37.0.0，我们就把 30.0.3 做一个软链接，名字叫 37.0.0 骗过它
+          # 【修复核心】满足 Buildozer 的老路径强迫症
+          mkdir -p "$ANDROID_HOME/tools/bin"
+          ln -sf "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_HOME/tools/bin/sdkmanager"
+          ln -sf "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" "$ANDROID_HOME/tools/bin/avdmanager"
+          
+          # 【封杀报错】把 37.0.0 骗过去
           mkdir -p "$ANDROID_HOME/build-tools"
           ln -sf "$ANDROID_HOME/build-tools/30.0.3" "$ANDROID_HOME/build-tools/37.0.0"
 
@@ -50,10 +54,7 @@ jobs:
           export APP_ANDROID_ACCEPT_SDK_LICENSE=1
           export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
           export PATH=$JAVA_HOME/bin:$PATH
-          
-          # 清除缓存，保证一切从我们刚配好的环境读取
           rm -rf .buildozer
-          
           buildozer android debug
 
       - name: Upload APK
