@@ -11,3 +11,8 @@ fullscreen = 0
 android.accept_sdk_license = True
 
 android.permissions = READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE
+
+# 恢复这个配置，不让它检查 root
+[buildozer]
+log_level = 2
+warn_on_root = 1
