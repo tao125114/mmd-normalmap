@@ -109,7 +109,7 @@ jobs:
           git clone --depth 1 --branch "$TAG" \
             https://github.com/kivy/python-for-android.git "$HOME/p4a"
 
-          echo "=== 顺便把静态 version 行也改成 3.11.9（双保险）==="
+          echo "=== 静态 version 行也改成 3.11.9（双保险）==="
           RECIPE="$HOME/p4a/pythonforandroid/recipes/python3/__init__.py"
           sed -i -E "s/^([[:space:]]*)version[[:space:]]*=.*/\1version = '3.11.9'/" "$RECIPE"
           grep -nE "^[[:space:]]*version[[:space:]]*=" "$RECIPE" || true
@@ -121,9 +121,7 @@ jobs:
           grep -n '^p4a\.' buildozer.spec || true
 
       # ==================================================================
-      # 7) 【核心】用 sitecustomize 在运行时强行覆盖 version 属性
-      #    sitecustomize.py 放在 PYTHONPATH 上，每个 Python 进程启动时
-      #    都会自动 import 它，所以 buildozer 及其子进程都逃不掉
+      # 7) 用 sitecustomize 在运行时强制覆盖 version 属性
       # ==================================================================
       - name: Patch Python3Recipe.version via sitecustomize
         run: |
@@ -149,7 +147,7 @@ jobs:
           sed -n '1,30p' "$HOME/p4a/sitecustomize.py"
 
       # ==================================================================
-      # 8) 诊断：把 version 属性的真实实现打出来（万一覆盖失败，我们能看懂）
+      # 8) 诊断：打印 version 属性的真实实现
       # ==================================================================
       - name: Inspect python3 recipe
         run: |
@@ -160,12 +158,12 @@ jobs:
           wc -l "$RECIPE" || true
 
           echo ""
-          echo "=== 第 140~280 行（version 属性大概在这一段）==="
+          echo "=== 第 140~280 行 ==="
           sed -n '140,280p' "$RECIPE" || true
 
           echo ""
-          echo "=== 用反射打印 version 属性的实现 ==="
-          python - <<'PY'
+          echo "=== 反射打印 version 属性实现 ==="
+          cat > /tmp/inspect_recipe.py <<'PY'
           from pythonforandroid.recipes.python3 import Python3Recipe as R
           import inspect
           v = getattr(R, "version")
@@ -176,9 +174,11 @@ jobs:
           else:
               print("覆盖后 value:", v)
           PY
+          python /tmp/inspect_recipe.py
 
       # ==================================================================
-      # 9) 断言：版本必须是 3.11.9，否则立刻失败（不再浪费一小时）
+      # 9) 断言：版本必须是 3.11.x，否则立刻失败
+      #    （这里已改为写临时文件执行，避免 YAML 缩进错误）
       # ==================================================================
       - name: Verify p4a resolution
         run: |
@@ -189,13 +189,16 @@ jobs:
           python -c "import pythonforandroid as p; print('file:', p.__file__)"
 
           echo "=== 版本断言 ==="
-          python -c "
-from pythonforandroid.recipes.python3 import Python3Recipe as R
-v = getattr(R, 'version', None)
-print('R.version =', repr(v))
-assert isinstance(v, str) and v.startswith('3.11'), '❌ 版本没被覆盖成功: %r' % (v,)
-print('✅ 已锁定 Python 3.11.x')
-"
+          cat > /tmp/check_version.py <<'PY'
+          from pythonforandroid.recipes.python3 import Python3Recipe as R
+
+          v = getattr(R, "version", None)
+          print("R.version =", repr(v))
+          assert isinstance(v, str), "version 不是字符串，覆盖失败: %r" % (v,)
+          assert v.startswith("3.11"), "版本不是 3.11.x: %r" % (v,)
+          print("OK: 已锁定 Python", v)
+          PY
+          python /tmp/check_version.py
 
       # ==================================================================
       # 10) 构建
@@ -231,17 +234,17 @@ print('✅ 已锁定 Python 3.11.x')
         if: failure()
         run: |
           {
-            echo "## ❌ 构建失败 —— buildozer.log 最后 80 行"
+            echo "## 构建失败 —— buildozer.log 最后 80 行"
             echo '```'
             tail -n 80 buildozer.log 2>/dev/null || echo "buildozer.log 未生成"
             echo '```'
             echo ""
-            echo "### 🔍 错误关键字"
+            echo "### 错误关键字"
             echo '```'
             grep -niE "error:|error |traceback|exception|failed|no such file|command failed" buildozer.log 2>/dev/null | tail -n 40 || echo "无匹配"
             echo '```'
             echo ""
-            echo "### 🐍 Python 版本"
+            echo "### Python 版本"
             echo '```'
             grep -oE "lib/python3\.[0-9]+" buildozer.log 2>/dev/null | sort -u || echo "未找到"
             echo '```'
