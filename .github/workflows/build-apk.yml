@@ -18,16 +18,11 @@ jobs:
 
       - name: Install Buildozer
         run: |
-          pip install --upgrade buildozer "Cython<3.0" "setuptools<71.0.0"
+          pip install buildozer==1.5.0 "Cython<3.0" "setuptools<71.0.0"
 
       - name: Build APK
         run: |
           export APP_ANDROID_ACCEPT_SDK_LICENSE=1
-          
-          # 关键修复：强制指定 Java 17 的路径，解决 sdkmanager 版本不兼容的报错
-          export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
-          export PATH=$JAVA_HOME/bin:$PATH
-          
           buildozer android debug
 
       - name: Upload APK
