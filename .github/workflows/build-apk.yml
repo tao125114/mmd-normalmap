@@ -54,7 +54,7 @@ jobs:
           sudo apt-get clean
 
       # ------------------------------------------------------------------
-      # 3) 缓存（SDK / NDK / pip 缓存，不用清，继续复用）
+      # 3) 缓存（SDK / NDK / pip 缓存，继续复用，不用清）
       # ------------------------------------------------------------------
       - name: Cache Buildozer global dir and pip
         uses: actions/cache@v4
@@ -67,12 +67,15 @@ jobs:
             buildozer-v4-${{ runner.os }}-
 
       # ------------------------------------------------------------------
-      # 4) 安装工具链 —— 关键：全部钉死版本，禁止 pip 自己挑
-      #    不钉死 → 会拿到最新 p4a → 用 Python 3.14 编译 Kivy 2.3.0 → 必炸
+      # 4) 安装工具链 —— 全部钉死版本
+      #    ① buildozer 1.5.0 / p4a 2024.1.21 → Android 端 Python 3.11
+      #       （不钉的话会拿到 Python 3.14，Kivy 2.3.0 编译必炸）
+      #    ② cython 必须装：buildozer 会硬性检查 `cython` 命令，
+      #       找不到直接 "Cython (cython) not found, please install it." 退出
       # ------------------------------------------------------------------
       - name: Show available python-for-android versions
         run: |
-          echo "=== PyPI 上可用的 p4a 版本（失败也不影响后续步骤）==="
+          echo "=== PyPI 上可用的 p4a 版本（失败也不影响后续）==="
           python -m pip index versions python-for-android 2>&1 | head -5 || true
 
       - name: Install Buildozer (pinned toolchain)
@@ -83,13 +86,30 @@ jobs:
           # 1) buildozer 钉 1.5.0
           python -m pip install "buildozer==1.5.0"
 
-          # 2) p4a 钉 2024.1.21 —— 这个版本 Android 端 Python 是 3.11
+          # 2) p4a 钉 2024.1.21 —— 该版本 Android 端 Python 是 3.11
           python -m pip install "python-for-android==2024.1.21"
 
-          # 3) 打印实际装上的版本，构建日志里可直接核对
+          # 3) Cython 必须装！buildozer 前置检查会用到 `cython` 命令
+          #    用 0.29.x 而不是 3.x：p4a 这一代的 Kivy recipe 是按 0.29 生成的 C 代码
+          python -m pip install "cython==0.29.36"
+
           echo "=== installed versions ==="
-          python -m pip show buildozer python-for-android | grep -E "^(Name|Version|Location)"
-          python -c "import pythonforandroid, os; print('p4a path:', os.path.dirname(pythonforandroid.__file__))"
+          python -m pip show buildozer python-for-android cython | grep -E "^(Name|Version)"
+
+      # ------------------------------------------------------------------
+      # 5) 前置体检：把 buildozer 要检查的东西提前打出来
+      #    （以后再缺什么，这里一眼就能看出来，不用等它报错）
+      # ------------------------------------------------------------------
+      - name: Preflight check
+        run: |
+          set -euo pipefail
+          echo "=== git ==="       && which git       && git --version
+          echo "=== cython ==="    && which cython    && cython --version
+          echo "=== java ==="      && which java      && java -version
+          echo "=== python ==="    && which python    && python --version
+          echo "=== buildozer ===" && which buildozer && buildozer --version
+          echo "=== p4a ==="
+          python -c "import pythonforandroid, os; print(os.path.dirname(pythonforandroid.__file__))"
 
       - name: Show effective config
         run: |
@@ -97,7 +117,7 @@ jobs:
           grep -nE '^(title|package\.|version|requirements|source\.dir|android\.)' buildozer.spec || true
 
       # ------------------------------------------------------------------
-      # 5) 构建
+      # 6) 构建
       # ------------------------------------------------------------------
       - name: Build APK with Buildozer
         run: |
@@ -106,7 +126,7 @@ jobs:
           buildozer -v android debug 2>&1 | tee buildozer.log
 
       # ------------------------------------------------------------------
-      # 6) 诊断：顺便把「实际编译用的 Python 版本」打出来
+      # 7) 诊断：打印实际编译用的 Python 版本
       # ------------------------------------------------------------------
       - name: Diagnose output files
         if: always()
@@ -136,12 +156,12 @@ jobs:
             echo ""
             echo "### 🐍 编译使用的 Python 版本"
             echo '```'
-            grep -oE "include/python3\.[0-9]+" buildozer.log 2>/dev/null | sort -u || echo "未找到"
+            grep -oE "include/python3\.[0-9]+" buildozer.log 2>/dev/null | sort -u || echo "未找到（构建可能在编译前就失败了）"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       # ------------------------------------------------------------------
-      # 7) 产物
+      # 8) 产物
       # ------------------------------------------------------------------
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
