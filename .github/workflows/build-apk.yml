@@ -26,7 +26,6 @@ jobs:
           test -f main.py        || { echo "::error::缺少 main.py"; exit 1; }
           test -f buildozer.spec || { echo "::error::缺少 buildozer.spec"; exit 1; }
           echo "✅ main.py / buildozer.spec 都在"
-          echo "=== 原始 requirements ==="
           grep -nE '^requirements' buildozer.spec || true
 
       # ==================================================================
@@ -62,14 +61,12 @@ jobs:
           path: |
             ~/.cache/pip
             ~/.buildozer
-          key: buildozer-v9-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-v10-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
           restore-keys: |
-            buildozer-v9-${{ runner.os }}-
+            buildozer-v10-${{ runner.os }}-
 
       # ==================================================================
-      # 4) 安装 buildozer / cython / p4a 的运行时依赖
-      #    注意：这里的 python-for-android 只是用来装依赖（colorama/sh/jinja2…），
-      #    真正使用的 p4a 代码由后面的 PYTHONPATH 指向 ~/p4a 覆盖
+      # 4) 安装 buildozer / cython / p4a 运行时依赖
       # ==================================================================
       - name: Install Buildozer
         run: |
@@ -78,24 +75,22 @@ jobs:
           python -m pip install "buildozer==1.5.0"
           python -m pip install "cython==0.29.36"
           python -m pip install "python-for-android==2024.1.21"
-          echo "=== 已安装 ==="
           python -m pip show buildozer cython python-for-android | grep -E "^(Name|Version)"
 
       # ==================================================================
-      # 5) 清理 buildozer 可能自己下过的 p4a
+      # 5) 清理 buildozer 自己下过的 p4a
       # ==================================================================
       - name: Purge stale p4a leftovers
         run: |
           rm -rf ~/.buildozer/android/platform/python-for-android* || true
           rm -rf ~/.buildozer/android/platform/build-*            || true
           rm -rf .buildozer                                        || true
-          echo "=== 清理后 ==="
           ls -la ~/.buildozer/android/platform/ 2>/dev/null || echo "（空）"
 
       # ==================================================================
-      # 6) 准备我们自己的 p4a 源码副本
+      # 6) 克隆我们自己的 p4a 源码
       # ==================================================================
-      - name: Prepare p4a with Python 3.11
+      - name: Prepare p4a source
         run: |
           set -euo pipefail
 
@@ -114,11 +109,8 @@ jobs:
           git clone --depth 1 --branch "$TAG" \
             https://github.com/kivy/python-for-android.git "$HOME/p4a"
 
+          echo "=== 顺便把静态 version 行也改成 3.11.9（双保险）==="
           RECIPE="$HOME/p4a/pythonforandroid/recipes/python3/__init__.py"
-          echo "=== 原始 version 行 ==="
-          grep -nE "^[[:space:]]*version[[:space:]]*=" "$RECIPE" || true
-
-          echo "=== 强制写入 3.11.9 ==="
           sed -i -E "s/^([[:space:]]*)version[[:space:]]*=.*/\1version = '3.11.9'/" "$RECIPE"
           grep -nE "^[[:space:]]*version[[:space:]]*=" "$RECIPE" || true
 
@@ -129,7 +121,35 @@ jobs:
           grep -n '^p4a\.' buildozer.spec || true
 
       # ==================================================================
-      # 7) 【新增】把 python3 recipe 的源码打出来，看版本到底怎么算的
+      # 7) 【核心】用 sitecustomize 在运行时强行覆盖 version 属性
+      #    sitecustomize.py 放在 PYTHONPATH 上，每个 Python 进程启动时
+      #    都会自动 import 它，所以 buildozer 及其子进程都逃不掉
+      # ==================================================================
+      - name: Patch Python3Recipe.version via sitecustomize
+        run: |
+          set -euo pipefail
+          cat > "$HOME/p4a/sitecustomize.py" <<'PY'
+          def _force_python_version():
+              target = "3.11.9"
+              try:
+                  from pythonforandroid.recipes.python3 import Python3Recipe
+              except Exception as exc:
+                  print("[sitecustomize] 跳过（p4a 尚未可用）:", exc)
+                  return
+              try:
+                  before = type(Python3Recipe.__dict__.get("version", "<继承>")).__name__
+                  Python3Recipe.version = target
+                  print("[sitecustomize] Python3Recipe.version 强制为", target, "(原类型:", before, ")")
+              except Exception as exc:
+                  print("[sitecustomize] 覆盖失败:", exc)
+
+          _force_python_version()
+          PY
+          echo "=== sitecustomize.py 已写入 ==="
+          sed -n '1,30p' "$HOME/p4a/sitecustomize.py"
+
+      # ==================================================================
+      # 8) 诊断：把 version 属性的真实实现打出来（万一覆盖失败，我们能看懂）
       # ==================================================================
       - name: Inspect python3 recipe
         run: |
@@ -140,53 +160,42 @@ jobs:
           wc -l "$RECIPE" || true
 
           echo ""
-          echo "=== recipe 全文（前 140 行）==="
-          sed -n '1,140p' "$RECIPE" || true
+          echo "=== 第 140~280 行（version 属性大概在这一段）==="
+          sed -n '140,280p' "$RECIPE" || true
 
           echo ""
-          echo "=== 关键字搜索：版本是怎么决定的 ==="
-          grep -rn "python_version\|py_version\|PYTHON_VERSION" \
-            "$HOME/p4a/pythonforandroid" --include=*.py 2>/dev/null | head -30 || true
-
-          echo ""
-          echo "=== p4a 是否有 --python-version 之类的开关 ==="
-          python -m pythonforandroid.toolchain --help 2>&1 \
-            | grep -iB2 -A4 "python-version\|python_version" | head -40 || true
-
-          echo ""
-          echo "=== 当前 recipe 类的 version 属性类型 ==="
-          python -c "from pythonforandroid.recipes.python3 import Python3Recipe as R; print(type(R.version), repr(R.version))" || true
-
-      # ==================================================================
-      # 8) 【新增】尝试在 requirements 里直接指定 Python 版本
-      # ==================================================================
-      - name: Force python3 version in requirements
-        run: |
-          set -euo pipefail
-          echo "=== 修改前 ==="
-          grep -nE '^requirements' buildozer.spec || true
-
-          sed -i -E 's|^requirements[[:space:]]*=.*|requirements = python3==3.11.9,kivy==2.3.0|' buildozer.spec
-
-          echo "=== 修改后 ==="
-          grep -nE '^requirements' buildozer.spec || true
+          echo "=== 用反射打印 version 属性的实现 ==="
+          python - <<'PY'
+          from pythonforandroid.recipes.python3 import Python3Recipe as R
+          import inspect
+          v = getattr(R, "version")
+          print("覆盖后 type:", type(v))
+          if isinstance(v, property):
+              print("--- property 源码 ---")
+              print(inspect.getsource(v.fget))
+          else:
+              print("覆盖后 value:", v)
+          PY
 
       # ==================================================================
-      # 9) 自检（全部容错，绝不会因为环境问题中断构建）
+      # 9) 断言：版本必须是 3.11.9，否则立刻失败（不再浪费一小时）
       # ==================================================================
       - name: Verify p4a resolution
         run: |
+          set -euo pipefail
           export PYTHONPATH="$HOME/p4a${PYTHONPATH:+:$PYTHONPATH}"
-          echo "PYTHONPATH=$PYTHONPATH"
 
-          echo "=== Python 实际加载的 p4a 路径 ==="
-          python -c "import pythonforandroid as p; print('file:', p.__file__)" || echo "⚠️ import 失败"
+          echo "=== 加载的 p4a ==="
+          python -c "import pythonforandroid as p; print('file:', p.__file__)"
 
-          echo "=== recipe 文件里的 version 行 ==="
-          grep -nE "^[[:space:]]*version[[:space:]]*=" "$HOME/p4a/pythonforandroid/recipes/python3/__init__.py" || echo "⚠️ 没找到"
-
-          echo "=== 导入链路 ==="
-          python -c "from pythonforandroid.recipes.python3 import Python3Recipe as R; print('ok, version attr =', repr(R.version))" || echo "⚠️ 导入失败"
+          echo "=== 版本断言 ==="
+          python -c "
+from pythonforandroid.recipes.python3 import Python3Recipe as R
+v = getattr(R, 'version', None)
+print('R.version =', repr(v))
+assert isinstance(v, str) and v.startswith('3.11'), '❌ 版本没被覆盖成功: %r' % (v,)
+print('✅ 已锁定 Python 3.11.x')
+"
 
       # ==================================================================
       # 10) 构建
@@ -198,20 +207,18 @@ jobs:
           export USE_COLORS=0
 
           echo "=== 构建前确认 ==="
-          python -c "import pythonforandroid as p; print('p4a file:', p.__file__)" || true
-          grep -nE '^requirements' buildozer.spec || true
+          python -c "from pythonforandroid.recipes.python3 import Python3Recipe as R; print('recipe version:', R.version)"
 
           buildozer -v android debug 2>&1 | tee buildozer.log
 
       # ==================================================================
-      # 11) 诊断（无论成败都跑）
+      # 11) 诊断
       # ==================================================================
       - name: Diagnose output files
         if: always()
         run: |
           echo "=== bin/ ==="
           ls -la bin/ 2>/dev/null || echo "bin/ 不存在"
-          echo "=== 搜索 apk ==="
           find . -name "*.apk" -not -path "./.git/*" 2>/dev/null || echo "没有 apk"
           echo "=== 下载的 Python 源码包 ==="
           grep -oE "Python-3\.[0-9]+\.[0-9]+" buildozer.log 2>/dev/null | sort -u || echo "未找到"
