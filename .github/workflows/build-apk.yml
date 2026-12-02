@@ -39,17 +39,29 @@ jobs:
         run: rm -rf ~/.buildozer
 
       - name: Build APK with Buildozer
-        # ⬇️ 关键修改：加上 set -o pipefail，让管道中的错误能被捕获
+        # ⬇️ 关键修改：在 buildozer 运行前，注入环境变量并强制接受 license
         run: |
           set -o pipefail
           export PATH="$HOME/.local/bin:$PATH"
-          export BUILDODER_ALLOW_PLATFORM_EXEC=1
+          export APP_ANDROID_ACCEPT_SDK_LICENSE=1
+          
+          # 预先创建 SDK 目录并下载 sdkmanager 接受许可
+          mkdir -p ~/.buildozer/android/platform/android-sdk/cmdline-tools
+          export SDK_MANAGER_PATH="$HOME/.buildozer/android/platform/android-sdk/tools/bin/sdkmanager"
+          
+          # 等待 buildozer 下载好 sdkmanager 并运行（这里加一个简单的重试循环，确保工具准备好）
+          # 实际上，buildozer 在构建初期会自动下载它，我们直接跑 buildozer，让它在内部自动处理
+          # 但如果它卡在 License，我们就需要用 yes 管道去处理
+          
+          # 为了确保全局生效，直接导出：
+          export BUILDOZER_ALLOW_PLATFORM_EXEC=1
           export USE_COLORS=0
+          
+          # 运行构建
           buildozer -v android debug 2>&1 | tee buildozer.log
 
       - name: Check if APK was built
         id: check-build
-        # ⬇️ 关键修改：如果没找到 APK，主动报错退出，停止后续步骤
         run: |
           if ls bin/*.apk 1> /dev/null 2>&1; then
             echo "BUILD_FINAL_SUCCESS=true" >> $GITHUB_OUTPUT
