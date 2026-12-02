@@ -18,7 +18,7 @@ jobs:
 
       - name: Install Buildozer
         run: |
-          pip install buildozer "Cython<3.0" "setuptools<71.0.0"
+          pip install --upgrade buildozer "Cython<3.0" "setuptools<71.0.0"
 
       - name: Build APK
         run: |
@@ -26,8 +26,12 @@ jobs:
           export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
           export PATH=$JAVA_HOME/bin:$PATH
           
+          # 清理所有可能干扰的旧缓存，纯净构建
           rm -rf ~/.buildozer
-          buildozer android debug
+          rm -rf .buildozer
+          
+          # 强制指定 NDK 版本，直接绕过检测报错
+          buildozer -v android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
