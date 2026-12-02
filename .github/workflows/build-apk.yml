@@ -1,64 +1,23 @@
 name: Build Kivy APK
-on: [push, workflow_dispatch]
+on:
+  push:
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout source
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: Build APK with buildozer-action
+        uses: ArtemSBulgakov/buildozer-action@v1
         with:
-          python-version: '3.9'
+          buildozer_spec: buildozer.spec
+          buildozer_command: android debug
 
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y git zip unzip openjdk-17-jdk autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev
-
-      - name: Install Buildozer
-        run: |
-          pip install --upgrade buildozer "Cython<3.0" "setuptools<71.0.0"
-
-      - name: Force Setup Android SDK & Tools
-        run: |
-          export ANDROID_HOME="$HOME/.buildozer/android/platform/android-sdk"
-          mkdir -p "$ANDROID_HOME/cmdline-tools"
-          cd "$ANDROID_HOME/cmdline-tools"
-          
-          # 下载并解压最新的命令行工具
-          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O tools.zip
-          unzip -q tools.zip
-          mv cmdline-tools latest
-          rm tools.zip
-          
-          # 写入许可证
-          mkdir -p "$ANDROID_HOME/licenses"
-          echo -e "\n8933bad161af4b6a5b573652ffc7aaf3aee85a47" > "$ANDROID_HOME/licenses/android-sdk-license"
-          
-          # 提前接受协议并安装必需的包
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses > /dev/null 2>&1 || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "platforms;android-30" "build-tools;30.0.3" > /dev/null 2>&1 || true
-          
-          # 【修复核心】满足 Buildozer 的老路径强迫症
-          mkdir -p "$ANDROID_HOME/tools/bin"
-          ln -sf "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_HOME/tools/bin/sdkmanager"
-          ln -sf "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" "$ANDROID_HOME/tools/bin/avdmanager"
-          
-          # 【封杀报错】把 37.0.0 骗过去
-          mkdir -p "$ANDROID_HOME/build-tools"
-          ln -sf "$ANDROID_HOME/build-tools/30.0.3" "$ANDROID_HOME/build-tools/37.0.0"
-
-      - name: Build APK
-        run: |
-          export APP_ANDROID_ACCEPT_SDK_LICENSE=1
-          export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
-          export PATH=$JAVA_HOME/bin:$PATH
-          rm -rf .buildozer
-          buildozer android debug
-
-      - name: Upload APK
+      - name: Upload built APK
         uses: actions/upload-artifact@v4
         with:
-          name: kivy-apk
+          name: mmd-normalmap-apk
           path: bin/*.apk
