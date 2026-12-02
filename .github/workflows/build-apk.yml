@@ -4,16 +4,17 @@ on: [push, workflow_dispatch]
 jobs:
   build:
     runs-on: ubuntu-latest
+    # 【关键】换掉 latest，使用 2023 年的稳定镜像（Python 3.11）
     container:
-      image: kivy/buildozer:latest
+      image: kivy/buildozer:2023.09.01
     steps:
       - uses: actions/checkout@v4
 
       - name: Build with Buildozer
         run: |
-          # 官方镜像已内置 Java、SDK、NDK，只需接受协议并执行编译
           export APP_ANDROID_ACCEPT_SDK_LICENSE=1
-          buildozer android debug
+          # 【关键】通过 echo "y" 自动回答那个 "Are you sure" 的问题
+          echo "y" | buildozer android debug
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
