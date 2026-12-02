@@ -29,7 +29,7 @@ jobs:
           test -f buildozer.spec || { echo "::error::仓库根目录缺少 buildozer.spec"; exit 1; }
           echo "✅ main.py / buildozer.spec 都在"
           echo "=== spec 里和 p4a / requirements 相关的行 ==="
-          grep -nE '^[[:space:]]*(p4a\.|requirements)[[:space:]]*=' buildozer.spec || echo "（无 p4a.* 行，正常）"
+          grep -nE '^[[:space:]]*(p4a\.|requirements)[[:space:]]*=' buildozer.spec || echo "（无 p4a.* 行）"
 
       # ------------------------------------------------------------------
       # 2) 环境
@@ -56,7 +56,7 @@ jobs:
           sudo apt-get clean
 
       # ------------------------------------------------------------------
-      # 3) 缓存（key 已升到 v5，本次会全新建缓存，彻底甩掉旧 p4a 残留）
+      # 3) 缓存
       # ------------------------------------------------------------------
       - name: Cache Buildozer global dir and pip
         uses: actions/cache@v4
@@ -64,45 +64,24 @@ jobs:
           path: |
             ~/.cache/pip
             ~/.buildozer
-          key: buildozer-v5-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-v6-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
           restore-keys: |
-            buildozer-v5-${{ runner.os }}-
+            buildozer-v6-${{ runner.os }}-
 
       # ------------------------------------------------------------------
-      # 4) 安装工具链 + 用 pip 元数据做版本断言（不再用 __version__ 字符串）
+      # 4) buildozer + cython
       # ------------------------------------------------------------------
-      - name: Install Buildozer (pinned toolchain)
+      - name: Install Buildozer
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip setuptools wheel
-
           python -m pip install "buildozer==1.5.0"
-          python -m pip install "python-for-android==2024.1.21"
           python -m pip install "cython==0.29.36"
-
-          echo ""
           echo "=== 已安装版本 ==="
-          python -m pip show buildozer python-for-android cython | grep -E "^(Name|Version)"
-
-          echo ""
-          echo "=== 断言：p4a 必须是 2024.x（用 pip 元数据，避开 __version__ 的补零问题）==="
-          P4A_VER=$(python -c "import importlib.metadata as m; print(m.version('python-for-android'))")
-          echo "p4a 元数据版本: $P4A_VER"
-          case "$P4A_VER" in
-            2024.*) echo "✅ p4a 版本在预期范围内" ;;
-            *)      echo "::error::p4a 版本是 $P4A_VER，不在 2024.x，提前停止"; exit 1 ;;
-          esac
-
-          echo ""
-          echo "=== 决定性证据：p4a 的 python3 recipe 声明的 Python 版本 ==="
-          P4A_DIR=$(python -c "import pythonforandroid,os;print(os.path.dirname(pythonforandroid.__file__))")
-          echo "p4a 目录: $P4A_DIR"
-          grep -nE "^\s*version\s*=" "$P4A_DIR/recipes/python3/__init__.py" | head -5 \
-            || echo "⚠️ 没找到 python3 recipe 文件"
+          python -m pip show buildozer cython | grep -E "^(Name|Version)"
 
       # ------------------------------------------------------------------
-      # 5) 清理残留（上次因断言失败被跳过，这次会真正执行）
-      #    注意：只删 build-* 和 python-for-android*，保留自己的 SDK/NDK 下载
+      # 5) 清理 buildozer 可能自己下载过的 p4a
       # ------------------------------------------------------------------
       - name: Purge stale p4a leftovers
         run: |
@@ -115,7 +94,54 @@ jobs:
           ls -d ~/.buildozer/android/platform/* 2>/dev/null || echo "（已清空）"
 
       # ------------------------------------------------------------------
-      # 6) 前置体检
+      # 6) 【核心】自己准备一份 p4a 源码，强制 Python 3.11，并用
+      #          p4a.source_dir 让 buildozer 只用这一份
+      # ------------------------------------------------------------------
+      - name: Pin p4a to a Python 3.11 toolchain
+        run: |
+          set -euo pipefail
+
+          echo "=== 列出 p4a 的最近 tag ==="
+          git ls-remote --tags https://github.com/kivy/python-for-android.git \
+            | awk '{print $2}' | sed 's#refs/tags/##' | grep -Ev '\^\{\}$' \
+            | sort -V | tail -30 | tee /tmp/p4a_tags.txt
+
+          # 优先选 2024.1.21（和 pip 上那个一致），其次任意 2024，最后 2023
+          TAG=$(grep -E '2024[._-]0?1[._-]21' /tmp/p4a_tags.txt | head -1 || true)
+          [ -n "${TAG:-}" ] || TAG=$(grep -E '2024' /tmp/p4a_tags.txt | head -1 || true)
+          [ -n "${TAG:-}" ] || TAG=$(grep -E '2023' /tmp/p4a_tags.txt | tail -1 || true)
+          [ -n "${TAG:-}" ] || { echo "::error::找不到可用的 p4a tag"; exit 1; }
+          echo "✅ 选用的 p4a tag: $TAG"
+
+          rm -rf "$HOME/p4a"
+          git clone --depth 1 --branch "$TAG" \
+            https://github.com/kivy/python-for-android.git "$HOME/p4a"
+
+          RECIPE="$HOME/p4a/pythonforandroid/recipes/python3/__init__.py"
+          echo "=== clone 出来的 recipe 原始版本 ==="
+          grep -nE "^[[:space:]]*version[[:space:]]*=" "$RECIPE" || true
+
+          # 强制锁死 Python 3.11.9（无论 tag 原本是什么版本）
+          sed -i -E "s/^([[:space:]]*)version[[:space:]]*=.*/\1version = '3.11.9'/" "$RECIPE"
+
+          echo "=== 修改后的版本 ==="
+          grep -nE "^[[:space:]]*version[[:space:]]*=" "$RECIPE"
+          grep -n "3\.1[234]" "$RECIPE" && echo "::error::recipe 里仍有 3.12+ 的痕迹" || echo "✅ 已锁定 3.11"
+
+          # 告诉 buildozer：用这一份源码，别再自己找
+          sed -i '/^p4a\.branch/d'      buildozer.spec || true
+          sed -i '/^p4a\.source_dir/d'  buildozer.spec || true
+          printf '\np4a.source_dir = %s\n' "$HOME/p4a" >> buildozer.spec
+
+          echo "=== buildozer.spec 里的 p4a 配置 ==="
+          grep -n '^p4a\.' buildozer.spec
+
+          # 让 pip 也认这份（保证 python -c "import pythonforandroid" 指向它）
+          python -m pip install -e "$HOME/p4a" --no-deps -q
+          python -c "import pythonforandroid,os; print('import 路径:', os.path.dirname(pythonforandroid.__file__))"
+
+      # ------------------------------------------------------------------
+      # 7) 前置体检
       # ------------------------------------------------------------------
       - name: Preflight check
         run: |
@@ -125,11 +151,11 @@ jobs:
           echo "=== java ==="      && java -version
           echo "=== python ==="    && python --version
           echo "=== buildozer ===" && buildozer --version
-          echo "=== p4a ==="
-          python -c "import importlib.metadata as m, pythonforandroid as p, os; print('version:', m.version('python-for-android')); print('path:', os.path.dirname(p.__file__))"
+          echo "=== 将要使用的 python3 recipe 版本 ==="
+          grep -nE "^[[:space:]]*version[[:space:]]*=" "$HOME/p4a/pythonforandroid/recipes/python3/__init__.py"
 
       # ------------------------------------------------------------------
-      # 7) 构建
+      # 8) 构建
       # ------------------------------------------------------------------
       - name: Build APK with Buildozer
         run: |
@@ -138,7 +164,7 @@ jobs:
           buildozer -v android debug 2>&1 | tee buildozer.log
 
       # ------------------------------------------------------------------
-      # 8) 诊断
+      # 9) 诊断
       # ------------------------------------------------------------------
       - name: Diagnose output files
         if: always()
@@ -147,8 +173,10 @@ jobs:
           ls -la bin/ 2>/dev/null || echo "bin/ 不存在"
           echo "=== 全仓库搜索 .apk ==="
           find . -name "*.apk" -not -path "./.git/*" 2>/dev/null || echo "没有任何 apk"
-          echo "=== 实际编译使用的 Android Python 版本 ==="
-          grep -oE "include/python3\.[0-9]+" buildozer.log 2>/dev/null | sort -u || echo "未找到"
+          echo "=== 下载的 Python 源码包 ==="
+          grep -oE "Python-3\.[0-9]+\.[0-9]+" buildozer.log 2>/dev/null | sort -u || echo "未找到"
+          echo "=== 实际编译使用的 Python 版本 ==="
+          grep -oE "lib/python3\.[0-9]+" buildozer.log 2>/dev/null | sort -u || echo "未找到"
           echo "=== buildozer.log 尾部 60 行 ==="
           tail -n 60 buildozer.log 2>/dev/null || echo "buildozer.log 未生成"
 
@@ -166,19 +194,14 @@ jobs:
             grep -niE "error:|error |traceback|exception|failed|no such file|command failed|not found" buildozer.log 2>/dev/null | tail -n 40 || echo "无匹配"
             echo '```'
             echo ""
-            echo "### 🐍 编译使用的 Python 版本"
+            echo "### 🐍 Python 版本"
             echo '```'
-            grep -oE "include/python3\.[0-9]+" buildozer.log 2>/dev/null | sort -u || echo "未找到（可能在编译前就失败了）"
-            echo '```'
-            echo ""
-            echo "### 📦 p4a 版本（pip 元数据）"
-            echo '```'
-            python -c "import importlib.metadata as m; print(m.version('python-for-android'))" 2>/dev/null || echo "未知"
+            grep -oE "lib/python3\.[0-9]+" buildozer.log 2>/dev/null | sort -u || echo "未找到"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       # ------------------------------------------------------------------
-      # 9) 产物
+      # 10) 产物
       # ------------------------------------------------------------------
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
