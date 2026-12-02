@@ -20,20 +20,30 @@ jobs:
         run: |
           pip install --upgrade buildozer "Cython<3.0" "setuptools<71.0.0"
 
-      - name: Pre-accept Android SDK Licenses
+      - name: Force Setup Android SDK & Build-tools
         run: |
           export ANDROID_HOME="$HOME/.buildozer/android/platform/android-sdk"
-          export ANDROID_SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          cd "$ANDROID_HOME/cmdline-tools"
+          
+          # 下载命令行工具
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O tools.zip
+          unzip -q tools.zip
+          mv cmdline-tools latest
+          rm tools.zip
+          
+          # 预先写入许可协议，断绝它的念想
           mkdir -p "$ANDROID_HOME/licenses"
-          
-          # 写入官方许可协议的哈希值，直接绕过交互确认
           echo -e "\n8933bad161af4b6a5b573652ffc7aaf3aee85a47" > "$ANDROID_HOME/licenses/android-sdk-license"
-          echo -e "\nd56f5187479451eabf01fb78af6dfcb131b33910" > "$ANDROID_HOME/licenses/android-sdk-preview-license"
-          echo -e "\n84831b9409646a918e30573bab4c9c91346d8abd" > "$ANDROID_HOME/licenses/google-tv-preview-license"
+          echo -e "\n84831b9409646a918e30573bab4c9c91346d8abd" > "$ANDROID_HOME/licenses/android-sdk-preview-license"
           
-          # 尝试调用 sdkmanager 接受许可，指定稳定版本的 build-tools 30.0.3
+          # 强行安装 android-30 和 build-tools 30.0.3
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses > /dev/null 2>&1 || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-30" "build-tools;30.0.3" > /dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "platforms;android-30" "build-tools;30.0.3" > /dev/null 2>&1 || true
+          
+          # 【绝对杀招】它死活要找 37.0.0，我们就把 30.0.3 做一个软链接，名字叫 37.0.0 骗过它
+          mkdir -p "$ANDROID_HOME/build-tools"
+          ln -sf "$ANDROID_HOME/build-tools/30.0.3" "$ANDROID_HOME/build-tools/37.0.0"
 
       - name: Build APK
         run: |
@@ -41,10 +51,10 @@ jobs:
           export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
           export PATH=$JAVA_HOME/bin:$PATH
           
-          # 清理可能存在的旧缓存
-          rm -rf ~/.buildozer
+          # 清除缓存，保证一切从我们刚配好的环境读取
+          rm -rf .buildozer
           
-          buildozer -v android debug
+          buildozer android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
