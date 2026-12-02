@@ -11,8 +11,13 @@ fullscreen = 0
 android.accept_sdk_license = True
 
 android.permissions = READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE
+android.api = 30
+android.minapi = 21
+android.ndk = 25b
+android.ndk_api = 21
+android.archs = arm64-v8a
+android.allow_backup = True
 
-# 恢复这个配置，不让它检查 root
 [buildozer]
 log_level = 2
 warn_on_root = 1
