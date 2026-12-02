@@ -3,25 +3,11 @@ name: Build Kivy Android APK
 on:
   push:
     branches: [ main ]
-  pull_request:
-    branches: [ main ]
   workflow_dispatch:
-
-permissions:
-  contents: write
-  actions: read
-  checks: read
-
-env:
-  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-  ANDROID_HOME: /usr/local/lib/android/sdk
-  JAVA_HOME: /usr/lib/jvm/temurin-8-jdk-amd64
-  CYTHON_LANGUAGE_LEVEL: "3"
-  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.java-home=$JAVA_HOME -Dorg.gradle.jvmargs=-Xmx2048m"
 
 jobs:
   build-android:
-    runs-on: ubuntu-latest  # 保持 latest 即可
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout code
@@ -36,17 +22,12 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'   # ⬅️ 仅此一处从 3.9 改为 3.10
+          python-version: '3.10'
 
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            git zip unzip \
-            python3-pip autoconf automake libtool \
-            pkg-config zlib1g-dev libncurses5-dev \
-            libncursesw5-dev cmake libffi-dev libssl-dev \
-            curl unzip openjdk-8-jdk libltdl-dev
+          sudo apt-get install -y git zip unzip python3-pip autoconf automake libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev cmake libffi-dev libssl-dev curl openjdk-8-jdk libltdl-dev
 
       - name: Install Buildozer and dependencies
         run: |
@@ -54,37 +35,33 @@ jobs:
           pip install buildozer cython==0.29.33 kivy
           pip install python-for-android
 
-      - name: Clean Buildozer cache (optional, recommended for first fix)
+      - name: Clean Buildozer cache
         run: rm -rf ~/.buildozer
 
       - name: Build APK with Buildozer
+        # ⬇️ 关键修改：加上 set -o pipefail，让管道中的错误能被捕获
         run: |
+          set -o pipefail
           export PATH="$HOME/.local/bin:$PATH"
-          echo "Java version:"
-          java -version
-          echo "Python version:"
-          python --version
-          echo "Buildozer version:"
-          buildozer --version
           export BUILDODER_ALLOW_PLATFORM_EXEC=1
           export USE_COLORS=0
           buildozer -v android debug 2>&1 | tee buildozer.log
-          find . -name "*.apk" -exec cp {} ./ \; 2>/dev/null || true
 
       - name: Check if APK was built
         id: check-build
+        # ⬇️ 关键修改：如果没找到 APK，主动报错退出，停止后续步骤
         run: |
-          if ls *.apk 1> /dev/null 2>&1; then
+          if ls bin/*.apk 1> /dev/null 2>&1; then
             echo "BUILD_FINAL_SUCCESS=true" >> $GITHUB_OUTPUT
             echo "Found APK files:"
-            ls -la *.apk
+            ls -la bin/*.apk
           else
-            echo "BUILD_FINAL_SUCCESS=false" >> $GITHUB_OUTPUT
-            echo "Didn't found APK files."
+            echo "::error::构建失败，未找到 APK 文件！请下载 build-logs 查看详情。"
+            exit 1
           fi
 
       - name: Upload APK artifact
-        if: steps.check-build.outputs.BUILD_FINAL_SUCCESS == 'true'
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: kivy-app-apk
