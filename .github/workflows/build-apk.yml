@@ -7,7 +7,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
           python-version: '3.9'
 
@@ -18,12 +19,17 @@ jobs:
 
       - name: Install Buildozer
         run: |
-          pip install buildozer==1.5.0 "Cython<3.0" "setuptools<71.0.0"
+          # 锁定兼容的 Cython 和 buildozer 版本
+          pip install buildozer "Cython<3.0" "setuptools<71.0.0"
 
       - name: Build APK
         run: |
+          # 唯一需要的环境变量：接受许可证
           export APP_ANDROID_ACCEPT_SDK_LICENSE=1
-          buildozer android debug
+          # 清理上次可能残留的坏缓存
+          rm -rf ~/.buildozer
+          # 直接运行，让它自己下载需要的环境
+          buildozer -v android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
